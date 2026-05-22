@@ -1,6 +1,47 @@
-from fastapi import FastAPI, Query, Path, Body
+from fastapi import FastAPI, Query, Path, Body, HTTPException
+from pydantic import BaseModel, Field
+from typing import Annotated
+
 
 app = FastAPI()
+
+app.title="VideoJuegos"
+
+
+not_found = {
+    404: {
+        "description":"No se encontró el videojuego con ese ID",
+        "content": {
+            "application/json": {
+                "example": {
+                    "detail": "Video juego no encontrado",
+                }
+            }
+        },
+    },
+}
+
+TITULO_MIN_MAX = Annotated[str,Field(min_length=2,max_length=30,description="Titulo del VideoJuego")]
+ANIO_LANZAMIENTO =Annotated[int,Field(ge=1700,le=2030,description="Año de lanzamiento")]
+GANERO=Annotated[str,Field(min_length=3,max_length=30,description="Genero del videojuego")]
+BOLL_ACTIVO = Annotated[bool,Field(description="Disponible?")]
+
+class VideojuegoSchema(BaseModel):
+    id:Annotated[int,Field(gt=0,description="Id del Video Juego")]
+    titulo: TITULO_MIN_MAX
+    Anio: ANIO_LANZAMIENTO
+    genero: GANERO
+    activo: BOLL_ACTIVO = True
+
+
+class VideojuegoInputSchema(BaseModel):
+    titulo: TITULO_MIN_MAX
+    año : ANIO_LANZAMIENTO
+    genero : GANERO
+    activo : BOLL_ACTIVO = True
+
+
+
 
 videojuegos = [
     {"id": 1, "titulo": "Diablo 3", "año": 2012, "genero": "RPG", "activo": True},
@@ -8,63 +49,62 @@ videojuegos = [
     {"id": 3, "titulo": "Minecraft", "año": 2011, "genero": "sandbox", "activo": True},
 ]
 
-@app.get("/videojuego")
-async def filtrar_genero(
-    genero: str = Query(description="¿Por qué género desea filtrar?", default=None),
-    ordenar: str = Query(description="¿Desea ordenar por año o título?", default=None)
+
+@app.get("/videojuego",response_model=list[VideojuegoSchema])
+async def get_filtrar_videoJuegos(
+    genero:  Annotated[str | None, Query(description="Filtrar por género", max_length=30)] = None,
+    ordenar: Annotated[str | None, Query(description="Ordenar por 'titulo' o 'año'")] = None,
 ):
-    juegos_filtrados = videojuegos
+    resultado = list(videojuegos)
     if genero:
-        juegos_filtrados = [
-            j for j in videojuegos
-            if j["genero"].lower() == genero.lower()
-        ]
-    if ordenar:
-        if ordenar == "titulo":
-            juegos_filtrados = sorted(juegos_filtrados, key=lambda x: x["titulo"])
-        elif ordenar == "año":
-            juegos_filtrados = sorted(juegos_filtrados, key=lambda x: x["año"])
-    return juegos_filtrados if juegos_filtrados else {"detail": "no encontrado"}
+        resultado = [j for j in resultado if j["genero"].lower() == genero.lower()]
 
-@app.get("/videojuego/{id}")
-async def videojuego_id(
-    id: int = Path(gt=0, description="ID mayor a 0")
-):
-    resultado = [j for j in videojuegos if j["id"] == id]
-    return resultado if resultado else {"detail": "id no encontrado"}
+    if ordenar == "titulo":
+        resultado = sorted(resultado, key=lambda x: x["titulo"])
+    elif ordenar == "año":
+        resultado = sorted(resultado, key=lambda x: x["año"])
 
-@app.post("/videojuego")
-async def agregar_videojuego(
-    titulo: str = Body(min_length=2),
-    año: int = Body(ge=1970, le=2100),
-    genero: str = Body(min_length=3)
-):
-    if not titulo.strip() or not genero.strip():
-        return {"detail": "no puede estar vacío"}
-    id = max(videojuegos, key=lambda x: x["id"])["id"] + 1
-    juego = {"id": id, "titulo": titulo, "año": año, "genero": genero, "activo": True}
-    videojuegos.append(juego)
-    return {"detail": "todo correcto", "videojuego añadido": juego}
+    return resultado
 
-@app.put("/videojuego/{id}")
-async def modificar_videojuego(
-    id: int = Path(gt=0, description="ID mayor a 0"),
-    titulo: str = Body(min_length=2),
-    año: int = Body(ge=1970, le=2100),
-    genero: str = Body(min_length=3)
+@app.get("/videojuego/{id}", 
+response_model=VideojuegoSchema,
+responses=not_found)
+async def get_videojuego_by_id(
+    id: Annotated[int, Path(gt=0, description="ID del videojuego (mayor a 0)")],
 ):
     for juego in videojuegos:
         if juego["id"] == id:
-            juego["titulo"] = titulo
-            juego["año"] = año
-            juego["genero"] = genero
-            return {"detail": "modificación hecha correctamente", "videojuego modificado": juego}
-    return {"detail": "id no encontrado"}
+            return juego
+    raise HTTPException(status_code=404, detail="Videojuego no encontrado")
 
-@app.delete("/videojuego/{id}")
+
+
+@app.post("/videojuego", response_model=list[VideojuegoSchema])
+async def agregar_videojuego(nuevo: VideojuegoInputSchema):
+    id_nuevo= max(j["id"] for j in videojuegos) + 1
+    juego = {"id": id_nuevo, **nuevo.model_dump()}
+    videojuegos.append(juego)
+    return videojuegos
+
+
+@app.put("/videojuego/{id}", response_model=VideojuegoSchema, responses=not_found)
+async def modificar_videojuego(
+    id:    Annotated[int, Path(gt=0, description="ID del videojuego (mayor a 0)")],
+    datos: VideojuegoInputSchema,
+):
+    for juego in videojuegos:
+        if juego["id"] == id:
+            juego["titulo"] = datos.titulo
+            juego["año"]    = datos.anio
+            juego["genero"] = datos.genero
+            juego["activo"] = datos.activo
+            return juego
+    raise HTTPException(status_code=404, detail="Videojuego no encontrado")
+
+@app.delete("/videojuego/{id}", response_model=VideojuegoSchema, responses=not_found)
 async def borrar_videojuego(
-    id: int = Path(gt=0, description="ID mayor a 0"),
-    logico: bool = Query(description="mantener registro", default=True)
+    id:     Annotated[int,  Path(gt=0, description="ID del videojuego (mayor a 0)")],
+    logico: Annotated[bool, Query(description="True = borrado lógico | False = borrado físico")] = True,
 ):
     for juego in videojuegos:
         if juego["id"] == id:
@@ -72,5 +112,5 @@ async def borrar_videojuego(
                 juego["activo"] = False
             else:
                 videojuegos.remove(juego)
-            return {"detail": "borrado correctamente", "videojuegos": videojuegos}
-    return {"detail": "id no encontrado"}
+            return juego
+    raise HTTPException(status_code=404, detail="Videojuego no encontrado")
